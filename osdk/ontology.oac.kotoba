@@ -1,0 +1,122 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/app-itonami-cloud-itonami-isic-2513
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.steamgeneratorplantoperations.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:as-of "2026-12-15")
+  (:authority "cloud-itonami/app-itonami-cloud-itonami-isic-2513")
+  (:iri-base "https://itonami.cloud/ns/steam-generator-plant-operations#")
+
+  (class :steam-generator-plant-operations/ProductionBatch
+    (:extends [:kotoba/Resource])
+    (:implements [:steam-generator-plant-operations/DomainGovernedArtifact])
+    (:primary-key :steam-generator-plant-operations/entityId)
+    (:required [:steam-generator-plant-operations/entityId :steam-generator-plant-operations/productType :steam-generator-plant-operations/hydrotestPressure :steam-generator-plant-operations/quantity :steam-generator-plant-operations/defectRate :steam-generator-plant-operations/batchOpenedAt :steam-generator-plant-operations/isClosed])
+    (:invariant "hydrotestPressure must be greater than zero and less than or equal to the maximum certified test pressure for the given productType.")
+    (:meaning "Safety governance invariant ensuring hydrotest pressure values remain within certified bounds before batch closure."))
+
+  (class :steam-generator-plant-operations/FabricationSchedule
+    (:extends [:kotoba/Resource])
+    (:implements [:steam-generator-plant-operations/DomainGovernedArtifact])
+    (:primary-key :steam-generator-plant-operations/entityId)
+    (:required [:steam-generator-plant-operations/entityId :steam-generator-plant-operations/workOrderType :steam-generator-plant-operations/scheduledStart :steam-generator-plant-operations/scheduledEnd :steam-generator-plant-operations/assignedStation :steam-generator-plant-operations/isCompleted])
+    (:invariant "Once an AuditLedgerEntry is created, its recordedAt, actionType, actorId, and payloadHash fields are immutable and cannot be overwritten.")
+    (:meaning "Audit governance invariant guaranteeing that no audit ledger entry can be modified after recording."))
+
+  (class :steam-generator-plant-operations/SafetyConcern
+    (:extends [:kotoba/Resource])
+    (:implements [:steam-generator-plant-operations/DomainGovernedArtifact])
+    (:primary-key :steam-generator-plant-operations/entityId)
+    (:required [:steam-generator-plant-operations/entityId :steam-generator-plant-operations/concernCategory :steam-generator-plant-operations/severity :steam-generator-plant-operations/reportedAt :steam-generator-plant-operations/isResolved :steam-generator-plant-operations/resolvedAt])
+    (:invariant "Any action targeting ProductionBatch (open or close) requires the acting PlantOperator to have a non-null certificationLevel.")
+    (:meaning "Access control invariant ensuring only certified operators can initiate or close production batches."))
+
+  (class :steam-generator-plant-operations/ShipmentOrder
+    (:extends [:kotoba/Resource])
+    (:implements [:steam-generator-plant-operations/DomainGovernedArtifact])
+    (:primary-key :steam-generator-plant-operations/entityId)
+    (:required [:steam-generator-plant-operations/entityId :steam-generator-plant-operations/destination :steam-generator-plant-operations/shippingDate :steam-generator-plant-operations/carrier :steam-generator-plant-operations/isDispatched :steam-generator-plant-operations/totalWeightKg])
+    (:invariant "A ProductionBatch cannot be closed (isClosed = true) while any linked SafetyConcern with severity 'critical' and isResolved = false exists.")
+    (:meaning "Governance invariant mandating that critical safety concerns block batch closure until resolved."))
+
+  (class :steam-generator-plant-operations/PlantOperator
+    (:extends [:kotoba/Resource])
+    (:implements [:steam-generator-plant-operations/DomainGovernedArtifact])
+    (:primary-key :steam-generator-plant-operations/entityId)
+    (:required [:steam-generator-plant-operations/entityId :steam-generator-plant-operations/operatorName :steam-generator-plant-operations/certificationLevel :steam-generator-plant-operations/shiftStart :steam-generator-plant-operations/isActive])
+    (:invariant "A ShipmentOrder cannot have isDispatched = true unless its source ProductionBatch has isClosed = true and defectRate is below the acceptable")
+    (:meaning "Logistics invariant ensuring shipments are only dispatched for batches that have passed all quality gates."))
+
+  (class :steam-generator-plant-operations/AuditLedgerEntry
+    (:extends [:kotoba/Resource])
+    (:implements [:steam-generator-plant-operations/DomainGovernedArtifact])
+    (:primary-key :steam-generator-plant-operations/entityId)
+    (:required [:steam-generator-plant-operations/entityId :steam-generator-plant-operations/actionType :steam-generator-plant-operations/recordedAt :steam-generator-plant-operations/actorId :steam-generator-plant-operations/payloadHash])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "An append-only immutable record in the plant operations audit ledger, capturing governance decisions and state transitions."))
+
+  (relation :steam-generator-plant-operations/batchContainsUnits
+    (:from :steam-generator-plant-operations/ProductionBatch)
+    (:to :steam-generator-plant-operations/FabricationSchedule)
+    (:foreign-key :steam-generator-plant-operations/entityId))
+
+  (relation :steam-generator-plant-operations/scheduleFlagsConcern
+    (:from :steam-generator-plant-operations/FabricationSchedule)
+    (:to :steam-generator-plant-operations/SafetyConcern)
+    (:foreign-key :steam-generator-plant-operations/entityId))
+
+  (relation :steam-generator-plant-operations/batchShippedVia
+    (:from :steam-generator-plant-operations/ProductionBatch)
+    (:to :steam-generator-plant-operations/ShipmentOrder)
+    (:foreign-key :steam-generator-plant-operations/entityId))
+
+  (relation :steam-generator-plant-operations/operatorOverseesBatch
+    (:from :steam-generator-plant-operations/PlantOperator)
+    (:to :steam-generator-plant-operations/ProductionBatch)
+    (:foreign-key :steam-generator-plant-operations/entityId))
+
+  (relation :steam-generator-plant-operations/ledgerRecordsAction
+    (:from :steam-generator-plant-operations/AuditLedgerEntry)
+    (:to :steam-generator-plant-operations/SafetyConcern)
+    (:foreign-key :steam-generator-plant-operations/entityId))
+
+  (action :steam-generator-plant-operations/open-production-batch
+    (:target :steam-generator-plant-operations/ProductionBatch)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Opens a new production batch by recording product type, planned quantity, and target hydrotest pressure."))
+
+  (action :steam-generator-plant-operations/flag-safety-concern
+    (:target :steam-generator-plant-operations/SafetyConcern)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Creates a new safety concern record with category, severity, and timestamp for immediate plant review."))
+
+  (action :steam-generator-plant-operations/dispatch-shipment-order
+    (:target :steam-generator-plant-operations/ShipmentOrder)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Marks a shipment order as dispatched and records the carrier and shipping date."))
+
+  (action :steam-generator-plant-operations/resolve-safety-concern
+    (:target :steam-generator-plant-operations/SafetyConcern)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Marks an open safety concern as resolved and records the resolution timestamp."))
+
+  (action :steam-generator-plant-operations/append-audit-entry
+    (:target :steam-generator-plant-operations/AuditLedgerEntry)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Appends a new immutable entry to the audit ledger recording a governance action or state transition."))
+
+  (action :steam-generator-plant-operations/close-production-batch
+    (:target :steam-generator-plant-operations/ProductionBatch)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Closes a production batch by finalizing defect rate and marking the batch as complete."))
+
+)
